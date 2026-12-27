@@ -5,7 +5,7 @@ import {
   hasWorkerConfigured,
   parsePostUrl,
 } from './lib/api.js';
-import { mergePhotosToPng } from './lib/panorama.js';
+import { mergePhotosAuto } from './lib/panorama.js';
 import { convertMp4ToAnimated } from './lib/videoConverter.js';
 
 export default function App() {
@@ -37,6 +37,27 @@ export default function App() {
     };
   }, [result]);
 
+  const buildResultObject = (blob, fmt, fileName, poster = null) => {
+    const mimeMap = { mp4: 'video/mp4', jpg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp' };
+    const mimeType = mimeMap[fmt] || blob.type || `image/${fmt}`;
+    const mediaFile = new File([blob], fileName, { type: mimeType });
+    const fileUrl = URL.createObjectURL(mediaFile);
+    const canShare = Boolean(navigator.share && navigator.canShare?.({ files: [mediaFile] }));
+    return { fileUrl, fileName, mediaFile, fmt, poster, canShare };
+  };
+
+  const finalizeResult = (blob, fmt, fileName, poster = null, shouldScroll = true) => {
+    setResult(buildResultObject(blob, fmt, fileName, poster));
+    setStatus({ text: '', isError: false });
+    setProgress(null);
+
+    if (shouldScroll) {
+      setTimeout(() => {
+        resultSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 50);
+    }
+  };
+
   const handleLookup = async (targetInput) => {
     const queryUrl = typeof targetInput === 'string' ? targetInput : urlInput;
     clearResult();
@@ -51,11 +72,20 @@ export default function App() {
       const photos = data.photos || [];
       const clips = data.clips || [];
 
-      setPostInfo({ id, token, photos, clips });
-      if (clips.length > 0 || photos.length >= 2) {
-        setStatus({ text: '', isError: false });
-      } else {
+      if (clips.length === 0 && photos.length < 2) {
         setStatus({ text: '동영상이나 병합할 분할 이미지(2장 이상)가 없습니다.', isError: true });
+        return;
+      }
+
+      setPostInfo({ id, token, photos, clips });
+
+      // 분할 이미지(2장 이상)가 있으면 원본 포맷에 맞춰(JPG 또는 PNG) 즉시 병합하여 미리보기로 표시
+      if (photos.length >= 2) {
+        setStatus({ text: '이미지 병합 중…', isError: false });
+        const { blob, ext } = await mergePhotosAuto(photos);
+        finalizeResult(blob, ext, `x-${id}-panorama.${ext}`, null, clips.length > 0);
+      } else {
+        setStatus({ text: '', isError: false });
       }
     } catch (err) {
       setStatus({ text: err.message || '불러오지 못했습니다.', isError: true });
@@ -72,37 +102,6 @@ export default function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  const finalizeResult = (blob, fmt, fileName, poster = null) => {
-    const mimeType = fmt === 'mp4' ? 'video/mp4' : `image/${fmt}`;
-    const mediaFile = new File([blob], fileName, { type: mimeType });
-    const fileUrl = URL.createObjectURL(mediaFile);
-    const canShare = Boolean(navigator.share && navigator.canShare?.({ files: [mediaFile] }));
-
-    setResult({ fileUrl, fileName, mediaFile, fmt, poster, canShare });
-    setStatus({ text: '', isError: false });
-    setProgress(null);
-
-    setTimeout(() => {
-      resultSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 50);
-  };
-
-  const handleMergePhotos = async () => {
-    if (!postInfo) return;
-    clearResult();
-    setBusy(true);
-
-    try {
-      setStatus({ text: '이미지 병합 중…', isError: false });
-      const pngBlob = await mergePhotosToPng(postInfo.photos);
-      finalizeResult(pngBlob, 'png', `x-${postInfo.id}-panorama.png`);
-    } catch (err) {
-      setStatus({ text: err.message || '병합에 실패했습니다.', isError: true });
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const handleSaveVideo = async () => {
     const clip = postInfo?.clips?.[selectedClip];
@@ -315,21 +314,7 @@ export default function App() {
         </section>
       )}
 
-      {/* 3. 분할 사진 병합 */}
-      {postInfo && postInfo.photos.length >= 2 && (
-        <section className="card">
-          <div className="strip">
-            {postInfo.photos.map((src, i) => (
-              <img key={src} src={src} alt={`사진 ${i + 1}`} />
-            ))}
-          </div>
-          <button type="button" className="btn btn-primary btn-full" onClick={handleMergePhotos} disabled={busy}>
-            PNG 병합
-          </button>
-        </section>
-      )}
-
-      {/* 4. 결과 */}
+      {/* 3. 결과 미리보기 (분할 사진은 조회 즉시 여기에 병합된 완성본으로 표시됨) */}
       {result && (
         <section ref={resultSectionRef} className="card">
           <div className="media-stage preview">

@@ -12,6 +12,22 @@ function withOrigParam(rawUrl) {
   }
 }
 
+function isLosslessSource(rawUrl) {
+  try {
+    const url = new URL(rawUrl);
+    const fmtParam = (url.searchParams.get('format') || '').toLowerCase();
+    const path = url.pathname.toLowerCase();
+    return (
+      fmtParam === 'png' ||
+      fmtParam === 'webp' ||
+      path.endsWith('.png') ||
+      path.endsWith('.webp')
+    );
+  } catch {
+    return false;
+  }
+}
+
 function loadImageElement(src) {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -48,9 +64,11 @@ async function loadBestPhoto(rawUrl) {
 }
 
 /**
- * 브라우저 HTML5 Canvas를 사용해 여러 장의 X 사진을 가로(왼쪽->오른쪽, 상단 정렬)로 병합하여 PNG Blob으로 반환합니다.
+ * 원본 이미지 확장자 및 세로 높이를 분석해 최적의 포맷(JPG 또는 PNG)으로 자동 병합합니다.
+ * - 원본 중 하나라도 PNG/WebP이거나, 이미지 간 세로 높이가 달라 투명 여백이 생기면 -> 무손실 PNG
+ * - 모두 JPG이고 세로 높이가 일치하면 -> 고화질 JPG (quality 0.95)
  */
-export async function mergePhotosToPng(photoUrls) {
+export async function mergePhotosAuto(photoUrls) {
   if (!Array.isArray(photoUrls) || photoUrls.length < 2) {
     throw new Error('합칠 사진이 두 장 이상 필요합니다.');
   }
@@ -69,6 +87,13 @@ export async function mergePhotosToPng(photoUrls) {
 
   const totalWidth = images.reduce((sum, img) => sum + img.naturalWidth, 0);
   const maxHeight = Math.max(...images.map((img) => img.naturalHeight));
+  const hasUnevenHeights = images.some((img) => img.naturalHeight !== maxHeight);
+  const hasPngOrWebp = photoUrls.some(isLosslessSource);
+
+  const usePng = hasPngOrWebp || hasUnevenHeights;
+  const ext = usePng ? 'png' : 'jpg';
+  const mimeType = usePng ? 'image/png' : 'image/jpeg';
+  const quality = usePng ? undefined : 0.95;
 
   const canvas = document.createElement('canvas');
   canvas.width = totalWidth;
@@ -85,13 +110,19 @@ export async function mergePhotosToPng(photoUrls) {
     left += img.naturalWidth;
   }
 
-  return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => {
-      if (!blob) {
-        reject(new Error('PNG 이미지를 생성하지 못했습니다.'));
-        return;
-      }
-      resolve(blob);
-    }, 'image/png');
+  const blob = await new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (b) => {
+        if (!b) {
+          reject(new Error('병합 이미지를 생성하지 못했습니다.'));
+          return;
+        }
+        resolve(b);
+      },
+      mimeType,
+      quality
+    );
   });
+
+  return { blob, ext, mimeType };
 }
