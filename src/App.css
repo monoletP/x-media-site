@@ -370,14 +370,10 @@ select:focus {
   flex: 1;
 }
 
-@media (max-width: 440px) {
+@media (max-width: 340px) {
   .video-controls {
     flex-direction: column;
     align-items: stretch;
-  }
-
-  .actions {
-    flex-direction: column;
   }
 }
 
